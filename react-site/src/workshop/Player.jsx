@@ -3,27 +3,11 @@ import { api } from "./api.js";
 
 // Gumlet's DRM player (Widevine + FairPlay) runs in an iframe from a signed link that expires in
 // 5 minutes. On hardware-secure devices, screen recordings of it come out black.
-// Videos only play on devices with hardware DRM (Widevine L1, set in Gumlet), because only those
-// turn screen recordings black. Apple devices use FairPlay instead, so they are left to Gumlet.
-const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent || navigator.platform || "");
-let hwCheck;
-function hasHardwareDrm() {
-  if (isApple) return Promise.resolve(true);
-  if (!navigator.requestMediaKeySystemAccess) return Promise.resolve(false);
-  return (hwCheck ||= navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
-    initDataTypes: ["cenc"],
-    videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"', robustness: "HW_SECURE_ALL" }]
-  }]).then(() => true, () => false));
-}
-
 export default function Player({ video }) {
   const frame = useRef(null);
   const [src, setSrc] = useState("");
   const [error, setError] = useState("");
   const [shield, setShield] = useState(null);
-  const [supported, setSupported] = useState(true);
-
-  useEffect(() => { hasHardwareDrm().then(setSupported); }, []);
 
   /* ── Get a signed, one-time DRM player link for this video ── */
   useEffect(() => {
@@ -74,14 +58,6 @@ export default function Player({ video }) {
   }, []);
 
   if (!video) return <div className="player"><div className="player-empty">Lessons will appear here once they're added.</div></div>;
-
-  if (!supported) return (
-    <div className="player"><div className="player-empty"><div style={{ maxWidth: 420, padding: 20, textAlign: "center", lineHeight: 1.6 }}>
-      <b>This device can't play the workshop videos.</b><br />
-      To protect the videos, they only play on devices with secure video hardware.
-      Please open this page in Chrome on an Android phone, or on an iPhone, iPad or Mac.
-    </div></div></div>
-  );
 
   return (
     <div className="player">
