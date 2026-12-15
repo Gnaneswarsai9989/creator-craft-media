@@ -1,77 +1,45 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "./api.js";
 
-// VdoCipher's DRM player runs in an iframe. On devices with hardware DRM (most phones,
-// Macs and Windows PCs in Chrome/Edge/Safari) screen recordings of it come out black.
-const PLAYER_API = "https://player.vdocipher.com/v2/api.js";
-const timeKey = (id) => `wk:t:${id}`;
-
-let apiPromise = null;
-function loadPlayerApi() {
-  if (window.VdoPlayer) return Promise.resolve(window.VdoPlayer);
-  apiPromise ||= new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = PLAYER_API; s.async = true;
-    s.onload = () => resolve(window.VdoPlayer); s.onerror = reject;
-    document.head.appendChild(s);
-  });
-  return apiPromise;
+// Gumlet's DRM player (Widevine + FairPlay) runs in an iframe from a signed link that expires in
+// 5 minutes. On hardware-secure devices, screen recordings of it come out black.
+// Videos only play on devices with hardware DRM (Widevine L1, set in Gumlet), because only those
+// turn screen recordings black. Apple devices use FairPlay instead, so they are left to Gumlet.
+const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent || navigator.platform || "");
+let hwCheck;
+function hasHardwareDrm() {
+  if (isApple) return Promise.resolve(true);
+  if (!navigator.requestMediaKeySystemAccess) return Promise.resolve(false);
+  return (hwCheck ||= navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
+    initDataTypes: ["cenc"],
+    videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"', robustness: "HW_SECURE_ALL" }]
+  }]).then(() => true, () => false));
 }
 
-export default function Player({ video, onProgress }) {
+export default function Player({ video }) {
   const frame = useRef(null);
-  const player = useRef(null);
   const [src, setSrc] = useState("");
   const [error, setError] = useState("");
   const [shield, setShield] = useState(null);
+  const [supported, setSupported] = useState(true);
 
-  /* ── Get a one-time DRM key for this video ── */
+  useEffect(() => { hasHardwareDrm().then(setSupported); }, []);
+
+  /* ── Get a signed, one-time DRM player link for this video ── */
   useEffect(() => {
     if (!video) return;
     let cancelled = false;
     setSrc(""); setError("");
     api.play(video.id)
-      .then(({ otp, playbackInfo }) => {
-        if (!cancelled) setSrc(`https://player.vdocipher.com/v2/?${new URLSearchParams({ otp, playbackInfo, primaryColor: "38bdf8" })}`);
-      })
+      .then((r) => !cancelled && setSrc(r.src))
       .catch((e) => !cancelled && setError(e.message));
     return () => { cancelled = true; };
   }, [video?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── Hook into the player: resume position + progress ── */
-  useEffect(() => {
-    if (!src || !frame.current) return;
-    let stop = () => {};
-    loadPlayerApi().then((VdoPlayer) => {
-      const p = VdoPlayer.getInstance(frame.current);
-      player.current = p;
-      const v = p.video;
-      const resume = Number(localStorage.getItem(timeKey(video.id)) || 0);
-      const onMeta = () => { if (resume > 5 && resume < v.duration - 5) v.currentTime = resume; };
-      let last = 0;
-      const onTime = () => {
-        if (!v.duration || Date.now() - last < 5000) return;
-        last = Date.now();
-        localStorage.setItem(timeKey(video.id), v.currentTime);
-        onProgress(video.id, Math.min(100, (v.currentTime / v.duration) * 100));
-      };
-      const onEnd = () => onProgress(video.id, 100);
-      v.addEventListener("loadedmetadata", onMeta);
-      v.addEventListener("timeupdate", onTime);
-      v.addEventListener("ended", onEnd);
-      stop = () => {
-        v.removeEventListener?.("loadedmetadata", onMeta);
-        v.removeEventListener?.("timeupdate", onTime);
-        v.removeEventListener?.("ended", onEnd);
-      };
-    }).catch(() => { /* player still works without the API; only resume/progress are lost */ });
-    return () => { stop(); player.current = null; };
-  }, [src]); // eslint-disable-line react-hooks/exhaustive-deps
-
   /* ── Page protection: cover + pause when leaving, block save/print/devtools/screenshot keys ── */
   useEffect(() => {
-    const pause = () => { try { player.current?.video?.pause(); } catch { /* ignore */ } };
-    const cover = (title, text) => { pause(); setShield({ title, text }); };
+    // The player is cross-origin, so instead of pausing it we remove it while the cover is shown.
+    const cover = (title, text) => setShield({ title, text });
     const onHide = () => document.hidden && cover("Video paused", "Playback pauses when you leave this page.");
     // Clicking inside the player moves focus into its iframe, which also "blurs" the page — ignore that.
     const onBlur = () => setTimeout(() => {
@@ -107,26 +75,34 @@ export default function Player({ video, onProgress }) {
 
   if (!video) return <div className="player"><div className="player-empty">Lessons will appear here once they're added.</div></div>;
 
+  if (!supported) return (
+    <div className="player"><div className="player-empty"><div style={{ maxWidth: 420, padding: 20, textAlign: "center", lineHeight: 1.6 }}>
+      <b>This device can't play the workshop videos.</b><br />
+      To protect the videos, they only play on devices with secure video hardware.
+      Please open this page in Chrome on an Android phone, or on an iPhone, iPad or Mac.
+    </div></div></div>
+  );
+
   return (
     <div className="player">
-      {src ? (
+      {src && !shield ? (
         <iframe
           ref={frame}
           src={src}
           title={video.title}
-          allow="encrypted-media; fullscreen; autoplay"
+          allow="encrypted-media; fullscreen; autoplay; accelerometer; gyroscope"
           allowFullScreen
           style={{ border: 0, width: "100%", height: "100%", display: "block" }}
         />
       ) : (
-        <div className="player-empty">{error || "Loading secure player…"}</div>
+        !shield && <div className="player-empty">{error || "Loading secure player…"}</div>
       )}
 
       {shield && (
         <div className="shield">
           <h3>{shield.title}</h3>
           <p>{shield.text}</p>
-          <button className="btn btn-sm" onClick={() => setShield(null)}>Continue watching</button>
+          <button className="btn btn-sm" onClick={() => { setShield(null); api.play(video.id).then((r) => setSrc(r.src)).catch((e) => setError(e.message)); }}>Continue watching</button>
         </div>
       )}
     </div>

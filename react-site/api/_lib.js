@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 
 const env = (k) => process.env[k] || "";
-export const TAG = () => env("VDOCIPHER_TAG") || "workshop";
+export const TAG = () => env("GUMLET_TAG") || "workshop";
 
 /* ── Small utils ── */
 const sha256 = (s) => crypto.createHash("sha256").update(String(s)).digest();
@@ -19,8 +19,8 @@ export function send(res, status, data) {
 }
 
 const AUTH_KEYS = ["ADMIN_PASSWORD", "STUDENT_CODE", "SESSION_SECRET"];
-const VIDEO_KEYS = ["VDOCIPHER_API_SECRET"];
-// Login only needs the auth keys; video routes also need VdoCipher.
+const VIDEO_KEYS = ["GUMLET_API_KEY", "GUMLET_WORKSPACE_ID", "GUMLET_ORG_ID", "GUMLET_SIGN_SECRET"];
+// Login only needs the auth keys; video routes also need Gumlet.
 export function missingEnv(withVideo = true) {
   return (withVideo ? [...AUTH_KEYS, ...VIDEO_KEYS] : AUTH_KEYS).filter((k) => !env(k));
 }
@@ -61,14 +61,15 @@ export function getSession(req) {
   } catch { return null; }
 }
 
-/* ── VdoCipher (DRM video host) ── */
-const VDO = "https://dev.vdocipher.com/api";
+/* ── Gumlet (DRM video host: Widevine + FairPlay) ── */
+const GUMLET = "https://api.gumlet.com/v1";
+export const WORKSPACE = () => env("GUMLET_WORKSPACE_ID");
 
-export async function vdo(path, { method = "GET", body } = {}) {
-  const r = await fetch(VDO + path, {
+export async function gumlet(path, { method = "GET", body } = {}) {
+  const r = await fetch(GUMLET + path, {
     method,
     headers: {
-      Authorization: "Apisecret " + env("VDOCIPHER_API_SECRET"),
+      Authorization: "Bearer " + env("GUMLET_API_KEY"),
       Accept: "application/json",
       ...(body ? { "Content-Type": "application/json" } : {})
     },
@@ -77,12 +78,20 @@ export async function vdo(path, { method = "GET", body } = {}) {
   const text = await r.text();
   let data = {};
   try { data = JSON.parse(text); } catch { data = { message: text }; }
-  if (!r.ok) throw new Error(data.message || `VdoCipher error ${r.status}`);
+  if (!r.ok) throw new Error(data.error?.message || data.message || `Gumlet error ${r.status}`);
   return data;
 }
 
-/* ── Lesson details (module, order, visibility, description) are stored as JSON in
-      the VdoCipher video description, so no database is needed. ── */
+// One-time DRM playback token. Signed on the server; the secret never reaches the browser.
+// Gumlet scheme: HMAC-SHA1( base64-decoded secret, "/{orgId}/{assetId}?expires={ms}" ) as hex.
+export function drmToken(assetId, lifetimeSeconds = 300) {
+  const expires = Date.now() + lifetimeSeconds * 1000;
+  const toSign = `/${env("GUMLET_ORG_ID")}/${assetId}?${new URLSearchParams({ expires })}`;
+  const token = crypto.createHmac("sha1", Buffer.from(env("GUMLET_SIGN_SECRET"), "base64")).update(toSign).digest("hex");
+  return { token, expires };
+}
+
+/* ── Lesson details are stored in the Gumlet video's own metadata, so no database is needed. ── */
 export function pickMeta(b = {}) {
   return {
     title: String(b.title || "").trim().slice(0, 150) || "Untitled",
@@ -92,11 +101,9 @@ export function pickMeta(b = {}) {
     published: !!b.published
   };
 }
-export const metaToDescription = (m) =>
-  JSON.stringify({ m: m.module, o: m.order, p: m.published, d: m.description });
-
-export function readMeta(v) {
-  let x = {};
-  try { x = JSON.parse(v.description || "{}"); } catch { x = { d: v.description || "" }; }
-  return { module: x.m || "", order: Number(x.o) || 0, published: x.p === true, description: x.d || "" };
+export const metaToGumlet = (m) => ({
+  module: m.module, order: String(m.order), published: m.published ? "true" : "false", description: m.description
+});
+export function readMeta(md = {}) {
+  return { module: md.module || "", order: Number(md.order) || 0, published: md.published === "true", description: md.description || "" };
 }

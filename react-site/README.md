@@ -37,7 +37,10 @@ Edit the text or links in `src/pages/*.jsx`. Write `className` where HTML uses `
    | `ADMIN_PASSWORD` | your admin password (long) |
    | `STUDENT_CODE` | the one code all students type to open the videos |
    | `SESSION_SECRET` | random text. Generate it with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
-   | `VDOCIPHER_API_SECRET` | VdoCipher → Config → API Keys |
+   | `GUMLET_API_KEY` | Gumlet → Settings → API Keys (role: Video Admin) |
+   | `GUMLET_WORKSPACE_ID` | Gumlet → Video → Workspaces → the workspace id |
+   | `GUMLET_ORG_ID` | Gumlet → Settings → DRM Credentials → Organization ID |
+   | `GUMLET_SIGN_SECRET` | Gumlet → Settings → DRM Credentials → URL Signing Secret |
 
 4. Deploy. Then go to Settings → Domains → add `creativecraftmedia.in` and `www.creativecraftmedia.in`,
    and update the DNS records at your domain provider as Vercel shows. Don't switch DNS until the Vercel preview URL looks right.
@@ -53,12 +56,13 @@ npx vercel dev                       # everything, including /workshop and /admi
 
 ## Workshop portal
 - **Admin (`/admin`):** password from `ADMIN_PASSWORD`. Upload a video or add one from a link, set the module and order, show or hide, delete.
-  Videos are stored on **VdoCipher** (tagged `workshop`). Lesson details are saved on the video itself, so no database is needed.
-  After uploading, VdoCipher processes the video for a few minutes; it shows "Processing…" until ready.
+  Videos are stored on **Gumlet** (tagged `workshop`). Lesson details are saved on the video itself, so no database is needed.
+  After uploading, Gumlet processes the video for a few minutes; it shows "Processing…" until ready.
 - **Students (`/workshop`):** type the code (`STUDENT_CODE`) and the videos open. Change the code and redeploy to log everyone out.
 - **Protection:**
-  - VdoCipher DRM: on most phones, Macs and Windows PCs (Chrome, Edge, Safari), screen recordings show a **black** video. Downloads are useless because the video is encrypted.
-  - Each playback uses a one-time key that expires within 5 minutes, so copied links don't work.
-  - Moving "Creative Craft Media · Students only · date" watermark drawn inside the video.
+  - Gumlet DRM (Widevine, FairPlay once set up): downloads are useless because the video is encrypted. Screen recordings show a **black** video on devices with hardware DRM.
+    To block playback on devices without hardware DRM (so they can't record), set the workspace's Widevine minimum security level to **L1** and turn on the hardware-acceleration check in Gumlet → Video → Workspaces → Settings. Note: many laptops only have L3, so they will not play at all.
+  - Each playback uses a signed key that expires within 5 minutes, so copied links don't work.
+  - Optional: turn on Gumlet's dynamic watermark in the workspace settings.
   - The page also pauses and covers the video when the student leaves the tab or window, and blocks right-click, save, print and dev-tools shortcuts.
   - Not stoppable: someone filming the screen with another phone, and some older PCs without hardware DRM.

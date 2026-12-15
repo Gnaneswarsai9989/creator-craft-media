@@ -87,13 +87,13 @@ function Dashboard({ onExpired }) {
         toast("Video updated");
       } else if (source === "upload") {
         if (!file) throw new Error("Choose a video file to upload.");
-        const { upload } = await api.admin("upload", form).catch(handle);
-        await uploadToVdoCipher(file, upload, setProgress);
-        setMsg({ type: "ok", text: "Uploaded. VdoCipher is now processing it for secure playback. This takes a few minutes; click Refresh to check." });
+        const { uploadUrl } = await api.admin("upload", form).catch(handle);
+        await uploadToGumlet(file, uploadUrl, setProgress);
+        setMsg({ type: "ok", text: "Uploaded. Gumlet is now processing it for secure playback. This takes a few minutes; click Refresh to check." });
       } else {
         if (!/^https:\/\//i.test(link.trim())) throw new Error("Paste a full https:// video link.");
         await api.admin("import", { url: link.trim(), ...form }).catch(handle);
-        setMsg({ type: "ok", text: "VdoCipher is copying and processing the video. It will be ready in a few minutes; click Refresh to check." });
+        setMsg({ type: "ok", text: "Gumlet is copying and processing the video. It will be ready in a few minutes; click Refresh to check." });
       }
       const list = await load();
       reset(list);
@@ -111,7 +111,7 @@ function Dashboard({ onExpired }) {
   };
 
   const remove = async (v) => {
-    if (!confirm(`Delete "${v.title}"?\n\nThis permanently deletes the video from VdoCipher.`)) return;
+    if (!confirm(`Delete "${v.title}"?\n\nThis permanently deletes the video from Gumlet.`)) return;
     try {
       await api.admin("delete", { id: v.id }).catch(handle);
       if (editing === v.id) reset();
@@ -154,7 +154,7 @@ function Dashboard({ onExpired }) {
                 <div className="field">
                   <label htmlFor="link">Video link</label>
                   <input id="link" type="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://…/lesson.mp4" />
-                  <p className="hint">A direct video link (.mp4). VdoCipher copies it and protects it.</p>
+                  <p className="hint">A direct video link (.mp4). Gumlet copies it and protects it.</p>
                 </div>
               )}
             </>
@@ -194,7 +194,7 @@ function Dashboard({ onExpired }) {
           {shown.map((v) => (
             <div className="rowi" key={v.id}>
               <div className="th">{v.order}{v.thumb && <img src={v.thumb} alt="" loading="lazy" onError={(e) => e.currentTarget.remove()} />}</div>
-              <div className="ri"><b>{v.title}</b><small>{v.module || "No module"} · #{v.order}{v.length ? ` · ${v.length < 60 ? v.length + " sec" : Math.round(v.length / 60) + " min"}` : ""}{!v.ready && <span style={{ color: "var(--amber)" }}> · {v.status === "PRE-Upload" ? "Upload not finished" : "Processing…"}</span>}</small></div>
+              <div className="ri"><b>{v.title}</b><small>{v.module || "No module"} · #{v.order}{v.length ? ` · ${v.length < 60 ? v.length + " sec" : Math.round(v.length / 60) + " min"}` : ""}{!v.ready && <span style={{ color: "var(--amber)" }}> · {v.status === "upload-pending" ? "Upload not finished" : "Processing…"}</span>}</small></div>
               <button className={`pill ${v.published ? "on" : "off"}`} onClick={() => togglePub(v)} title="Click to change">{v.published ? "VISIBLE" : "HIDDEN"}</button>
               <div className="acts">
                 <button className="btn btn-ghost btn-sm" onClick={() => startEdit(v)}>Edit</button>
@@ -209,21 +209,17 @@ function Dashboard({ onExpired }) {
   );
 }
 
-/* Upload straight from the browser to VdoCipher's storage, using the short-lived form our server got from VdoCipher.
+/* Upload straight from the browser to Gumlet's storage, using the short-lived link our server got from Gumlet.
    (Big files never pass through Vercel, which has a small request-size limit.) */
-function uploadToVdoCipher(file, upload, onProgress) {
-  const fd = new FormData();
-  for (const k of ["policy", "key", "x-amz-signature", "x-amz-algorithm", "x-amz-date", "x-amz-credential"]) fd.append(k, upload[k]);
-  fd.append("success_action_status", "201");
-  fd.append("success_action_redirect", "");
-  fd.append("file", file); // must be last
+function uploadToGumlet(file, uploadUrl, onProgress) {
   onProgress(0);
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", upload.uploadLink);
+    xhr.open("PUT", uploadUrl);
+    xhr.setRequestHeader("Content-Type", file.type || "video/mp4");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress((e.loaded / e.total) * 100);
     xhr.onload = () => (xhr.status < 300 ? (onProgress(100), resolve()) : reject(new Error(`Upload failed (${xhr.status})`)));
     xhr.onerror = () => reject(new Error("Upload failed: network error. Check your internet and try again."));
-    xhr.send(fd);
+    xhr.send(file);
   });
 }
